@@ -77,6 +77,11 @@ const cls = (c) => (CAT[c] ? c : 'life');
 const catSel = (v = cfg.cat || 'work') => `<select name="cat" aria-label="Nhóm">${Object.entries(CAT).map(([k, n]) => `<option value="${k}" ${k === v ? 'selected' : ''}>${n}</option>`).join('')}</select>`;
 const tag = (c) => `<span class="tag ${cls(c)}">${CAT[cls(c)]}</span>`;
 const xBtn = (id, name) => `<button class="x" data-act="del" data-id="${esc(id)}" aria-label="Xoá ${esc(name)}">×</button>`;
+// Màu riêng của sự kiện; không chọn thì lấy màu của nhóm
+const COL = { sky: 'Xanh da trời', blue: 'Xanh dương', teal: 'Xanh ngọc', green: 'Xanh lá', lemon: 'Vàng chanh', peach: 'Cam đào', coral: 'Đỏ san hô', pink: 'Hồng', violet: 'Tím', sand: 'Nâu cát' };
+const evCls = (e) => (Object.hasOwn(COL, e.col) ? 'c-' + e.col : cls(e.cat));
+const dot = (e, id = '') => `<button type="button" class="dot" data-act="pal" data-id="${esc(id)}" aria-expanded="false" aria-label="Chọn màu${id ? ': ' + esc(e.x) : ''}" title="Chọn màu"><i class="${evCls(e)}"></i></button>`;
+const palette = (col) => `<button type="button" class="auto" data-act="col" data-c="" aria-pressed="${!Object.hasOwn(COL, col)}">Theo nhóm</button>${Object.entries(COL).map(([k, n]) => `<button type="button" class="c-${k}" data-act="col" data-c="${k}" aria-pressed="${k === col}" aria-label="${n}" title="${n}"></button>`).join('')}`;
 const inline = (r, label) => `<textarea rows="1" class="txt" data-edit="${esc(r.id)}" aria-label="${label}">${esc(r.x)}</textarea>`;
 const fit = (el) => { el.style.height = '0'; el.style.height = el.scrollHeight + 'px'; };
 const fitAll = (root) => root.querySelectorAll('.txt').forEach(fit);
@@ -107,7 +112,7 @@ function vMonth() {
     const d = addD(start, i), list = (ev[d] || []).sort(evSort), imp = list.some((e) => e.imp), t = td[d];
     cells += `<button class="cell ${d.slice(0, 7) !== mon ? 'out' : ''} ${d === today() ? 'today' : ''} ${imp ? 'imp' : ''}" data-act="pick" data-d="${d}" aria-label="${nice(d)}, ${list.length} ghi chú">
       <span class="num"><b>${dt(d).getDate()}</b>${t ? `<small title="Việc đã xong">${t[0]}/${t[1]}</small>` : ''}</span>
-      ${list.slice(0, 3).map((e) => `<span class="ev ${cls(e.cat)}">${e.imp ? '★ ' : ''}${esc(e.x)}</span>`).join('')}${list.length > 3 ? `<span class="more">+${list.length - 3}</span>` : ''}</button>`;
+      ${list.slice(0, 3).map((e) => `<span class="ev ${evCls(e)}" data-ev="${esc(e.id)}">${e.imp ? '★ ' : ''}${esc(e.x)}</span>`).join('')}${list.length > 3 ? `<span class="more">+${list.length - 3}</span>` : ''}</button>`;
   }
   return `<div class="cols month">
     <section class="panel calpanel"><div class="cal">${[1, 2, 3, 4, 5, 6, 0].map((i) => `<div class="dow">${D2[i]}</div>`).join('')}${cells}</div>
@@ -139,10 +144,10 @@ function habits(last) {
 
 /* ===== Lịch ngày ===== */
 const eventForm = () => `<form class="form" data-form="event" style="margin-top:12px"><input type="text" name="x" placeholder="Thêm lịch hoặc ghi chú" aria-label="Nội dung" required>
-  <div class="row"><input type="time" name="h" aria-label="Giờ (không bắt buộc)" style="width:118px">${catSel().replace('<select', '<select style="width:auto"')}<label class="check"><input type="checkbox" name="imp"> Quan trọng</label><button class="btn" style="margin-left:auto">Thêm</button></div></form>`;
+  <div class="row"><input type="time" name="h" aria-label="Giờ (không bắt buộc)" style="width:118px">${catSel().replace('<select', '<select style="width:auto"')}<input type="hidden" name="col">${dot({ cat: cfg.cat || 'work' })}<label class="check"><input type="checkbox" name="imp"> Quan trọng</label><button class="btn" style="margin-left:auto">Thêm</button></div></form>`;
 const eventList = (d) => {
   const l = eventsOf(d).sort((a, b) => (a.h || '').localeCompare(b.h || '') || byNew(a, b));
-  return l.length ? `<ul class="list">${l.map((e) => `<li>${e.h ? `<span class="time">${esc(e.h)}</span>` : ''}${inline(e, 'Nội dung lịch')}<button class="x" data-act="imp" data-id="${e.id}" aria-pressed="${!!e.imp}" aria-label="Đánh dấu ngày quan trọng" style="${e.imp ? 'color:#8a7200' : ''}">${e.imp ? '★' : '☆'}</button>${tag(e.cat)}${xBtn(e.id, e.x)}</li>`).join('')}</ul>` : '<p class="empty">Chưa có lịch.</p>';
+  return l.length ? `<ul class="list evs">${l.map((e) => `<li>${e.h ? `<span class="time">${esc(e.h)}</span>` : ''}${inline(e, 'Nội dung lịch')}<button class="x" data-act="imp" data-id="${e.id}" aria-pressed="${!!e.imp}" aria-label="Đánh dấu ngày quan trọng" style="${e.imp ? 'color:#8a7200' : ''}">${e.imp ? '★' : '☆'}</button>${dot(e, e.id)}${tag(e.cat)}${xBtn(e.id, e.x)}</li>`).join('')}</ul>` : '<p class="empty">Chưa có lịch.</p>';
 };
 
 function vDay() {
@@ -253,6 +258,24 @@ const ACT = {
   close,
   del: (b) => del(b.dataset.id),
   imp: (b) => { const r = get(b.dataset.id); if (r) put({ id: r.id, imp: r.imp ? 0 : 1 }); render(); },
+  // Bảng màu mở ngay dưới dòng; chọn xong chỉ sửa tại chỗ để không mất chữ đang gõ
+  pal: (b) => {
+    const open = b.getAttribute('aria-expanded') === 'true';
+    document.querySelectorAll('.pal').forEach((p) => p.remove());
+    document.querySelectorAll('.dot').forEach((x) => x.setAttribute('aria-expanded', 'false'));
+    if (open) return;
+    const id = b.dataset.id, li = b.closest('li'), p = document.createElement(li ? 'li' : 'div');
+    p.className = 'pal'; p.innerHTML = palette(id ? get(id)?.col : b.form.elements.col.value);
+    (li || b.closest('.row')).after(p); b.setAttribute('aria-expanded', 'true');
+  },
+  col: (b) => {
+    const p = b.closest('.pal'), d = $('.dot', p.previousElementSibling), id = d.dataset.id, c = b.dataset.c;
+    if (id) { if (!get(id)) return render(); put({ id, col: c }); } else d.form.elements.col.value = c;
+    const k = evCls(id ? get(id) : { col: c, cat: d.form.elements.cat.value });
+    $('i', d).className = k;
+    if (id) document.querySelectorAll('.ev').forEach((x) => { if (x.dataset.ev === id) x.className = 'ev ' + k; });
+    p.remove(); d.setAttribute('aria-expanded', 'false'); d.focus();
+  },
   ok: (b) => { put({ id: b.dataset.id, ok: b.checked ? 1 : 0 }); render(); },
   step: (b) => { const g = get(b.dataset.id); if (g) put({ id: g.id, v: Math.max(0, Math.min(g.n, g.v + +b.dataset.n)) }); render(); },
   habit: (b) => { const { id, d } = b.dataset; put({ id: `hc:${id}:${d}`, t: 'hc', v: checked(id, d) ? 0 : 1 }); render(); },
@@ -304,7 +327,7 @@ document.addEventListener('submit', (e) => {
   }
   if (!x) return;
   const inDlg = !!f.closest('dialog'), d = inDlg ? picked : day;
-  if (kind === 'event') put({ ...base, t: 'event', x, date: d, h: v.h || '', cat: v.cat, imp: v.imp ? 1 : 0 });
+  if (kind === 'event') put({ ...base, t: 'event', x, date: d, h: v.h || '', cat: v.cat, col: v.col || '', imp: v.imp ? 1 : 0 });
   if (kind === 'todo') put({ ...base, t: 'todo', x, date: day, cat: v.cat, ok: 0 });
   if (kind === 'not') put({ ...base, t: 'not', x, date: day, ok: 0 });
   if (kind === 'goal') put({ ...base, t: 'goal', x, m: mon, n: Math.max(1, parseInt(v.n, 10) || 1), v: 0 });
@@ -328,6 +351,7 @@ document.addEventListener('change', async (e) => {
   const el = e.target;
   if (el.dataset.memo) { clearTimeout(memoT); saveMemo(el); }
   if (el.dataset.edit) { const r = get(el.dataset.edit), x = el.value.replace(/\s+/g, ' ').trim(); if (!r) return; if (x) put({ id: r.id, x }); el.value = x || r.x; fit(el); }
+  if (el.name === 'cat' && el.form?.dataset.form === 'event') $('.dot i', el.form).className = evCls({ col: el.form.elements.col.value, cat: el.value });
   if (el.name === 'k' && el.form) { $('[data-lab]', el.form).textContent = LAB[el.value]; $('.chips', el.form).innerHTML = chips(el.value); el.form.elements.src.value = ''; }
   if (el.id === 'photo') {
     for (const f of [...el.files]) {

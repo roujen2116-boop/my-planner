@@ -82,6 +82,23 @@ const COL = { sky: 'Xanh da trời', blue: 'Xanh dương', teal: 'Xanh ngọc', 
 const evCls = (e) => (Object.hasOwn(COL, e.col) ? 'c-' + e.col : cls(e.cat));
 const dot = (e, id = '') => `<button type="button" class="dot" data-act="pal" data-id="${esc(id)}" aria-expanded="false" aria-label="Chọn màu${id ? ': ' + esc(e.x) : ''}" title="Chọn màu"><i class="${evCls(e)}"></i></button>`;
 const palette = (col) => `<button type="button" class="auto" data-act="col" data-c="" aria-pressed="${!Object.hasOwn(COL, col)}">Theo nhóm</button>${Object.entries(COL).map(([k, n]) => `<button type="button" class="c-${k}" data-act="col" data-c="${k}" aria-pressed="${k === col}" aria-label="${n}" title="${n}"></button>`).join('')}`;
+// Thứ tự: chưa kéo thì theo cách xếp sẵn; đã kéo thì theo o, mục mới chen vào theo giờ hoặc xuống cuối
+const sorted = (l) => l.some((r) => Number.isFinite(r.o));
+function arrange(list, base) {
+  const l = [...list].sort(base);
+  if (!sorted(l)) return l;
+  const out = l.filter((r) => Number.isFinite(r.o)).sort((a, b) => a.o - b.o || byNew(a, b));
+  for (const r of l.filter((x) => !Number.isFinite(x.o))) {
+    const i = r.h ? out.findIndex((q) => q.h && q.h > r.h) : -1;
+    if (i < 0) out.push(r); else out.splice(i, 0, r);
+  }
+  return out;
+}
+const grip = (r) => `<button type="button" class="grip" data-id="${esc(r.id)}" aria-label="Kéo để sắp xếp, hoặc bấm phím mũi tên lên xuống: ${esc(r.x)}" title="Kéo để sắp xếp"></button>`;
+const span = (e) => (e.h ? e.h + (e.he ? ` – ${e.he}${e.he < e.h ? ' (hôm sau)' : ''}` : '') : '');
+const times = (h = '', he = '') => `<label>Từ <input type="time" name="h" value="${esc(h)}" aria-label="Giờ bắt đầu (không bắt buộc)"></label><label>đến <input type="time" name="he" value="${esc(he)}" aria-label="Giờ kết thúc (không bắt buộc)"></label>`;
+// Có giờ kết thúc thì phải có giờ bắt đầu
+const badTime = (v, f) => { if (!v.he || v.h) return false; toast('Bạn điền thêm giờ bắt đầu nhé.'); f.elements.h.focus(); return true; };
 const inline = (r, label) => `<textarea rows="1" class="txt" data-edit="${esc(r.id)}" aria-label="${label}">${esc(r.x)}</textarea>`;
 const fit = (el) => { el.style.height = '0'; el.style.height = el.scrollHeight + 'px'; };
 const fitAll = (root) => root.querySelectorAll('.txt').forEach(fit);
@@ -99,7 +116,9 @@ let dialog = null; // hàm vẽ hộp thoại đang mở
 
 /* ===== Lịch tháng ===== */
 const evSort = (a, b) => (b.imp ? 1 : 0) - (a.imp ? 1 : 0) || (a.h || '99').localeCompare(b.h || '99') || byNew(a, b);
-const eventsOf = (d) => all('event').filter((e) => e.date === d).sort(evSort);
+const dayEvs = (l) => arrange(l, (a, b) => (a.h || '').localeCompare(b.h || '') || byNew(a, b));
+const cellEvs = (l) => (sorted(l) ? dayEvs(l).sort((a, b) => (b.imp ? 1 : 0) - (a.imp ? 1 : 0)) : l.sort(evSort));
+const eventsOf = (d) => dayEvs(all('event').filter((e) => e.date === d));
 
 function vMonth() {
   const start = monday(mon + '-01'), days = dt(addM(mon, 1)), last = new Date(days - 1).getDate();
@@ -109,7 +128,7 @@ function vMonth() {
   all('todo').forEach((t) => { const o = (td[t.date] ||= [0, 0]); o[1]++; if (t.ok) o[0]++; });
   let cells = '';
   for (let i = 0; i < weeks * 7; i++) {
-    const d = addD(start, i), list = (ev[d] || []).sort(evSort), imp = list.some((e) => e.imp), t = td[d];
+    const d = addD(start, i), list = cellEvs(ev[d] || []), imp = list.some((e) => e.imp), t = td[d];
     cells += `<button class="cell ${d.slice(0, 7) !== mon ? 'out' : ''} ${d === today() ? 'today' : ''} ${imp ? 'imp' : ''}" data-act="pick" data-d="${d}" aria-label="${nice(d)}, ${list.length} ghi chú">
       <span class="num"><b>${dt(d).getDate()}</b>${t ? `<small title="Việc đã xong">${t[0]}/${t[1]}</small>` : ''}</span>
       ${list.slice(0, 3).map((e) => `<span class="ev ${evCls(e)}" data-ev="${esc(e.id)}">${e.imp ? '★ ' : ''}${esc(e.x)}</span>`).join('')}${list.length > 3 ? `<span class="more">+${list.length - 3}</span>` : ''}</button>`;
@@ -144,28 +163,28 @@ function habits(last) {
 
 /* ===== Lịch ngày ===== */
 const eventForm = () => `<form class="form" data-form="event" style="margin-top:12px"><input type="text" name="x" placeholder="Thêm lịch hoặc ghi chú" aria-label="Nội dung" required>
-  <div class="row"><input type="time" name="h" aria-label="Giờ (không bắt buộc)" style="width:118px">${catSel().replace('<select', '<select style="width:auto"')}<input type="hidden" name="col">${dot({ cat: cfg.cat || 'work' })}<label class="check"><input type="checkbox" name="imp"> Quan trọng</label><button class="btn" style="margin-left:auto">Thêm</button></div></form>`;
+  <div class="row times">${times()}</div><div class="row">${catSel().replace('<select', '<select style="width:auto"')}<input type="hidden" name="col">${dot({ cat: cfg.cat || 'work' })}<label class="check"><input type="checkbox" name="imp"> Quan trọng</label><button class="btn" style="margin-left:auto">Thêm</button></div></form>`;
 const eventList = (d) => {
-  const l = eventsOf(d).sort((a, b) => (a.h || '').localeCompare(b.h || '') || byNew(a, b));
-  return l.length ? `<ul class="list evs">${l.map((e) => `<li>${e.h ? `<span class="time">${esc(e.h)}</span>` : ''}${inline(e, 'Nội dung lịch')}<button class="x" data-act="imp" data-id="${e.id}" aria-pressed="${!!e.imp}" aria-label="Đánh dấu ngày quan trọng" style="${e.imp ? 'color:#8a7200' : ''}">${e.imp ? '★' : '☆'}</button>${dot(e, e.id)}${tag(e.cat)}${xBtn(e.id, e.x)}</li>`).join('')}</ul>` : '<p class="empty">Chưa có lịch.</p>';
+  const l = eventsOf(d);
+  return l.length ? `<ul class="list evs" data-sort>${l.map((e) => `<li>${grip(e)}<div class="what">${inline(e, 'Nội dung lịch')}<button type="button" class="time ${e.h ? '' : 'none'}" data-act="time" data-id="${e.id}" aria-expanded="false" aria-label="${e.h ? 'Sửa giờ ' + esc(span(e)) : 'Đặt giờ'}: ${esc(e.x)}">${e.h ? esc(span(e)) : '+ giờ'}</button></div><button class="x" data-act="imp" data-id="${e.id}" aria-pressed="${!!e.imp}" aria-label="Đánh dấu ngày quan trọng" style="${e.imp ? 'color:#8a7200' : ''}">${e.imp ? '★' : '☆'}</button>${dot(e, e.id)}${tag(e.cat)}${xBtn(e.id, e.x)}</li>`).join('')}</ul>` : '<p class="empty">Chưa có lịch.</p>';
 };
 
 function vDay() {
-  const mo = monday(day), T = all('todo').filter((t) => t.date === day).sort(byNew), N = all('not').filter((t) => t.date === day).sort(byNew);
+  const mo = monday(day), T = arrange(all('todo').filter((t) => t.date === day), byNew), N = arrange(all('not').filter((t) => t.date === day), byNew);
   const late = day === today() ? all('todo').filter((t) => !t.ok && t.date < day && t.date >= addD(day, -7)) : [];
   const lastN = all('not').filter((t) => t.date < day).map((t) => t.date).sort().pop();
   const hs = habitsIn(day.slice(0, 7)), tx = all('tx').filter((x) => x.date === day), s = (k) => tx.filter((x) => x.k === k).reduce((a, x) => a + x.a, 0);
-  const li = (t, lab) => `<li class="${t.ok ? 'done' : ''}"><input type="checkbox" data-act="ok" data-id="${t.id}" ${t.ok ? 'checked' : ''} aria-label="${lab}: ${esc(t.x)}">${inline(t, 'Nội dung')}${t.cat ? tag(t.cat) : ''}${xBtn(t.id, t.x)}</li>`;
+  const li = (t, lab) => `<li class="${t.ok ? 'done' : ''}">${grip(t)}<input type="checkbox" data-act="ok" data-id="${t.id}" ${t.ok ? 'checked' : ''} aria-label="${lab}: ${esc(t.x)}">${inline(t, 'Nội dung')}${t.cat ? tag(t.cat) : ''}${xBtn(t.id, t.x)}</li>`;
   return `<div class="panel week">${Array.from({ length: 7 }, (_, i) => addD(mo, i)).map((d) => `<button data-act="go" data-d="${d}" class="${d === today() ? 'now' : ''}" ${d === day ? 'aria-current="date"' : ''}><small>${D2[dt(d).getDay()]}</small><b>${dt(d).getDate()}</b></button>`).join('')}</div>
   <div class="cols day">
     <div class="stack"><section class="panel plan"><div class="head"><h2>Lịch trong ngày</h2></div>${eventList(day)}${eventForm()}</section>
       ${hs.length ? `<section class="panel"><div class="head"><h2>Thói quen</h2><span class="muted">${hs.filter((h) => checked(h.id, day)).length}/${hs.length}</span></div><ul class="list">${hs.map((h) => `<li><label class="check"><input type="checkbox" data-act="habit" data-id="${h.id}" data-d="${day}" ${checked(h.id, day) ? 'checked' : ''}> ${esc(h.x)}</label></li>`).join('')}</ul></section>` : ''}</div>
     <section class="panel todo"><div class="head"><h2>To-do list</h2>${T.length ? `<span class="muted">${T.filter((t) => t.ok).length}/${T.length} xong</span>` : ''}</div>
       ${late.length ? `<button class="link" data-act="carry">Chuyển ${late.length} việc chưa xong từ mấy hôm trước</button>` : ''}
-      ${T.length ? `<ul class="list">${T.map((t) => li(t, 'Đã xong')).join('')}</ul>` : '<p class="empty">Hôm nay bạn cần làm gì?</p>'}
+      ${T.length ? `<ul class="list" data-sort>${T.map((t) => li(t, 'Đã xong')).join('')}</ul>` : '<p class="empty">Hôm nay bạn cần làm gì?</p>'}
       <form class="add" data-form="todo"><input type="text" name="x" placeholder="Việc cần làm" aria-label="Việc cần làm" required>${catSel()}<button class="btn">Thêm</button></form></section>
     <section class="panel not"><div class="head"><h2>Not-to-do list</h2>${N.length ? `<span class="muted">${N.filter((t) => t.ok).length}/${N.length} tránh được</span>` : ''}</div>
-      ${N.length ? `<ul class="list">${N.map((t) => li(t, 'Đã tránh được')).join('')}</ul>` : `<p class="empty">Những điều nên tránh. Tick khi bạn tránh được.</p>${lastN ? `<button class="link" data-act="copyNot" data-d="${lastN}">Dùng lại danh sách ngày ${dt(lastN).getDate()}/${dt(lastN).getMonth() + 1}</button>` : ''}`}
+      ${N.length ? `<ul class="list" data-sort>${N.map((t) => li(t, 'Đã tránh được')).join('')}</ul>` : `<p class="empty">Những điều nên tránh. Tick khi bạn tránh được.</p>${lastN ? `<button class="link" data-act="copyNot" data-d="${lastN}">Dùng lại danh sách ngày ${dt(lastN).getDate()}/${dt(lastN).getMonth() + 1}</button>` : ''}`}
       <form class="add" data-form="not"><input type="text" name="x" placeholder="Việc không làm" aria-label="Việc không làm" required><button class="btn lemon">Thêm</button></form></section></div>
   <section class="panel memo"><div class="head"><h2>Memo</h2><span class="muted">Tự lưu khi gõ</span></div><textarea data-memo="${day}" aria-label="Memo trong ngày" placeholder="Ghi lại điều muốn nhớ hôm nay">${esc(get('memo:' + day)?.x)}</textarea></section>
   <section class="panel row" style="justify-content:space-between"><span><b>Tiền trong ngày</b>&ensp;thu ${vnd(s('thu'))}, chi ${vnd(s('chi'))}, tiết kiệm ${vnd(s('tk'))}</span><button class="btn lemon" data-act="newTx">Ghi thu chi</button></section>`;
@@ -249,6 +268,8 @@ const pickDlg = (d) => () => `<div class="head"><h2>${nice(d)}</h2><button class
 const txDlg = (t) => () => `<div class="head"><h2>${t ? 'Sửa khoản' : 'Ghi thu chi'}</h2><button class="x" data-act="close" aria-label="Đóng">×</button></div>${txForm(t)}`;
 let picked = null;
 
+const closeRows = () => { document.querySelectorAll('.pal').forEach((p) => p.remove()); document.querySelectorAll('.dot, .time').forEach((x) => x.setAttribute('aria-expanded', 'false')); };
+
 const ACT = {
   view: (b) => show(b.dataset.v),
   nav: (b) => { const n = +b.dataset.n; if (view === 'day') { day = addD(day, n); mon = day.slice(0, 7); } else mon = addM(mon, n); render(); },
@@ -261,8 +282,7 @@ const ACT = {
   // Bảng màu mở ngay dưới dòng; chọn xong chỉ sửa tại chỗ để không mất chữ đang gõ
   pal: (b) => {
     const open = b.getAttribute('aria-expanded') === 'true';
-    document.querySelectorAll('.pal').forEach((p) => p.remove());
-    document.querySelectorAll('.dot').forEach((x) => x.setAttribute('aria-expanded', 'false'));
+    closeRows();
     if (open) return;
     const id = b.dataset.id, li = b.closest('li'), p = document.createElement(li ? 'li' : 'div');
     p.className = 'pal'; p.innerHTML = palette(id ? get(id)?.col : b.form.elements.col.value);
@@ -276,6 +296,14 @@ const ACT = {
     if (id) document.querySelectorAll('.ev').forEach((x) => { if (x.dataset.ev === id) x.className = 'ev ' + k; });
     p.remove(); d.setAttribute('aria-expanded', 'false'); d.focus();
   },
+  // Sửa giờ của lịch đã thêm
+  time: (b) => {
+    const was = b.getAttribute('aria-expanded') === 'true', e = get(b.dataset.id);
+    closeRows(); if (was || !e) return;
+    const li = document.createElement('li');
+    li.className = 'pal'; li.innerHTML = `<form class="row times" data-form="time" data-id="${esc(e.id)}">${times(e.h, e.he)}<button class="btn">Lưu giờ</button></form>`;
+    b.closest('li').after(li); b.setAttribute('aria-expanded', 'true'); li.querySelector('input').focus();
+  },
   ok: (b) => { put({ id: b.dataset.id, ok: b.checked ? 1 : 0 }); render(); },
   step: (b) => { const g = get(b.dataset.id); if (g) put({ id: g.id, v: Math.max(0, Math.min(g.n, g.v + +b.dataset.n)) }); render(); },
   habit: (b) => { const { id, d } = b.dataset; put({ id: `hc:${id}:${d}`, t: 'hc', v: checked(id, d) ? 0 : 1 }); render(); },
@@ -285,8 +313,8 @@ const ACT = {
     const old = h.to || ''; put({ id: h.id, to: mon }); render();
     toast('Đã bỏ từ tháng này. Các tháng trước vẫn giữ.', () => { put({ id: h.id, to: old }); render(); });
   },
-  carry: () => { const l = all('todo').filter((t) => !t.ok && t.date < day && t.date >= addD(day, -7)); l.forEach((t) => put({ id: t.id, date: day })); render(); toast(`Đã chuyển ${l.length} việc sang hôm nay.`); },
-  copyNot: (b) => { all('not').filter((t) => t.date === b.dataset.d).sort(byNew).forEach((t, i) => put({ id: uid(), t: 'not', x: t.x, date: day, ok: 0, c: Date.now() + i })); render(); },
+  carry: () => { const l = all('todo').filter((t) => !t.ok && t.date < day && t.date >= addD(day, -7)); l.forEach((t) => put({ id: t.id, date: day, o: null })); render(); toast(`Đã chuyển ${l.length} việc sang hôm nay.`); },
+  copyNot: (b) => { all('not').filter((t) => t.date === b.dataset.d).sort((a, b) => (a.o ?? 1e9) - (b.o ?? 1e9) || byNew(a, b)).forEach((t, i) => put({ id: uid(), t: 'not', x: t.x, date: day, ok: 0, c: Date.now() + i })); render(); },
   carryGoals: () => { const have = all('goal').filter((g) => g.m === mon).map((g) => g.x); all('goal').filter((g) => g.m === addM(mon, -1) && g.v < g.n && !have.includes(g.x)).sort(byNew).forEach((g, i) => put({ id: uid(), t: 'goal', x: g.x, n: g.n, v: g.v, m: mon, c: Date.now() + i })); render(); },
   chip: (b) => { const i = b.closest('form').elements.src; i.value = b.textContent; },
   newTx: () => open(txDlg()),
@@ -325,15 +353,53 @@ document.addEventListener('submit', (e) => {
     render();
     return toast(`Đã lưu: ${KIND[v.k].toLowerCase()} ${vnd(a)}, ${src}.`);
   }
-  if (!x) return;
+  if (kind === 'time') {
+    if (badTime(v, f)) return;
+    if (get(f.dataset.id)) put({ id: f.dataset.id, h: v.h, he: v.he === v.h ? '' : v.he });
+    return render();
+  }
+  if (!x || (kind === 'event' && badTime(v, f))) return;
   const inDlg = !!f.closest('dialog'), d = inDlg ? picked : day;
-  if (kind === 'event') put({ ...base, t: 'event', x, date: d, h: v.h || '', cat: v.cat, col: v.col || '', imp: v.imp ? 1 : 0 });
+  if (kind === 'event') put({ ...base, t: 'event', x, date: d, h: v.h || '', he: v.he === v.h ? '' : v.he, cat: v.cat, col: v.col || '', imp: v.imp ? 1 : 0 });
   if (kind === 'todo') put({ ...base, t: 'todo', x, date: day, cat: v.cat, ok: 0 });
   if (kind === 'not') put({ ...base, t: 'not', x, date: day, ok: 0 });
   if (kind === 'goal') put({ ...base, t: 'goal', x, m: mon, n: Math.max(1, parseInt(v.n, 10) || 1), v: 0 });
   if (kind === 'habit') put({ ...base, t: 'habit', x, from: mon, to: '' });
   render();
   $(`${inDlg ? '#dlg' : '#main'} [data-form=${kind}] [name=x]`)?.focus();
+});
+
+/* Kéo để sắp xếp: đẩy các dòng khác quanh dòng đang kéo, nhờ vậy ngón tay không bị mất dấu trên điện thoại */
+let drag = null;
+function saveOrder(ul) { [...ul.querySelectorAll('.grip')].forEach((g, i) => { const r = get(g.dataset.id); if (r && r.o !== i) put({ id: r.id, o: i }); }); }
+document.addEventListener('pointerdown', (e) => {
+  const g = e.target.closest('.grip');
+  if (!g || e.button || drag) return;
+  e.preventDefault(); closeRows(); g.focus({ preventScroll: true });
+  drag = { li: g.closest('li'), id: e.pointerId, moved: false }; drag.li.classList.add('drag');
+});
+document.addEventListener('pointermove', (e) => {
+  if (!drag || e.pointerId !== drag.id) return;
+  const { li } = drag, mid = (x) => { const b = x.getBoundingClientRect(); return b.top + b.height / 2; };
+  for (let n; (n = li.nextElementSibling) && e.clientY > mid(n); drag.moved = true) li.before(n);
+  for (let p; (p = li.previousElementSibling) && e.clientY < mid(p); drag.moved = true) li.after(p);
+});
+function drop(e) {
+  if (!drag || e.pointerId !== drag.id) return;
+  const { li, moved } = drag; drag = null; li.classList.remove('drag');
+  if (moved) { if (li.isConnected) saveOrder(li.parentElement); render(); }
+}
+document.addEventListener('pointerup', drop);
+document.addEventListener('pointercancel', drop);
+document.addEventListener('keydown', (e) => {
+  const g = e.target.closest?.('.grip'), up = e.key === 'ArrowUp';
+  if (!g || (!up && e.key !== 'ArrowDown')) return;
+  e.preventDefault(); closeRows();
+  const li = g.closest('li'), o = up ? li.previousElementSibling : li.nextElementSibling, root = g.closest('dialog') ? '#dlg' : '#main';
+  if (!o) return;
+  if (up) o.before(li); else o.after(li);
+  saveOrder(li.parentElement); render();
+  [...document.querySelectorAll(root + ' .grip')].find((x) => x.dataset.id === g.dataset.id)?.focus();
 });
 
 let memoT;
@@ -448,7 +514,7 @@ const Sync = {
 };
 // Dữ liệu mới về trong lúc đang gõ thì đợi gõ xong mới vẽ lại
 let pending = false;
-const typing = () => $('#dlg').open || !!document.activeElement?.closest?.('input:not([type=checkbox]):not([type=radio]), textarea, select') || [...document.querySelectorAll('#main [data-form] input[type=text]')].some((i) => i.value);
+const typing = () => drag || $('#dlg').open || !!document.activeElement?.closest?.('input:not([type=checkbox]):not([type=radio]), textarea, select') || [...document.querySelectorAll('#main [data-form] input[type=text]')].some((i) => i.value);
 function refresh() { if (typing()) pending = true; else { pending = false; render(); } }
 setInterval(() => {
   if (pending) refresh();

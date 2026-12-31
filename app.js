@@ -95,10 +95,24 @@ function arrange(list, base) {
   return out;
 }
 const grip = (r) => `<button type="button" class="grip" data-id="${esc(r.id)}" aria-label="Kéo để sắp xếp, hoặc bấm phím mũi tên lên xuống: ${esc(r.x)}" title="Kéo để sắp xếp"></button>`;
-const span = (e) => (e.h ? e.h + (e.he ? ` – ${e.he}${e.he < e.h ? ' (hôm sau)' : ''}` : '') : '');
-const times = (h = '', he = '') => `<label>Từ <input type="time" name="h" value="${esc(h)}" aria-label="Giờ bắt đầu (không bắt buộc)"></label><label>đến <input type="time" name="he" value="${esc(he)}" aria-label="Giờ kết thúc (không bắt buộc)"></label>`;
+const long = (e) => !!e.de && e.de > e.date; // lịch kéo dài nhiều ngày: date là ngày đầu, de là ngày cuối
+const covers = (e, d) => e.date === d || (long(e) && e.date <= d && d <= e.de);
+const dm = (d, y) => `${dt(d).getDate()}/${dt(d).getMonth() + 1}${y ? '/' + dt(d).getFullYear() : ''}`;
+const span = (e) => {
+  if (!long(e)) return e.h ? e.h + (e.he ? ` – ${e.he}${e.he < e.h ? ' (hôm sau)' : ''}` : '') : '';
+  const y = e.date.slice(0, 4) !== e.de.slice(0, 4);
+  return `${e.h ? e.h + ' ' : ''}${dm(e.date, y)} → ${e.he ? e.he + ' ' : ''}${dm(e.de, y)}`;
+};
+const dates = (d, de = '') => `<label>Từ ngày <input type="date" name="date" value="${esc(d)}" aria-label="Ngày bắt đầu" required></label><label>đến <input type="date" name="de" value="${esc(de)}" aria-label="Ngày kết thúc (không bắt buộc)"></label>`;
+const times = (h = '', he = '') => `<label>Từ giờ <input type="time" name="h" value="${esc(h)}" aria-label="Giờ bắt đầu (không bắt buộc)"></label><label>đến <input type="time" name="he" value="${esc(he)}" aria-label="Giờ kết thúc (không bắt buộc)"></label>`;
 // Có giờ kết thúc thì phải có giờ bắt đầu
-const badTime = (v, f) => { if (!v.he || v.h) return false; toast('Bạn điền thêm giờ bắt đầu nhé.'); f.elements.h.focus(); return true; };
+const badTime = (v, f) => {
+  const no = (msg, el) => { toast(msg); f.elements[el].focus(); return true; };
+  if (v.de && v.de < v.date) return no('Ngày kết thúc phải sau ngày bắt đầu.', 'de');
+  if (v.he && !v.h) return no('Bạn điền thêm giờ bắt đầu nhé.', 'h');
+  return false;
+};
+const when = (v) => { const de = v.de && v.de > v.date ? v.de : ''; return { date: v.date, de, h: v.h || '', he: !de && v.he === v.h ? '' : v.he || '' }; };
 const inline = (r, label) => `<textarea rows="1" class="txt" data-edit="${esc(r.id)}" aria-label="${label}">${esc(r.x)}</textarea>`;
 const fit = (el) => { el.style.height = '0'; el.style.height = el.scrollHeight + 'px'; };
 const fitAll = (root) => root.querySelectorAll('.txt').forEach(fit);
@@ -118,20 +132,24 @@ let dialog = null; // hàm vẽ hộp thoại đang mở
 const evSort = (a, b) => (b.imp ? 1 : 0) - (a.imp ? 1 : 0) || (a.h || '99').localeCompare(b.h || '99') || byNew(a, b);
 const dayEvs = (l) => arrange(l, (a, b) => (a.h || '').localeCompare(b.h || '') || byNew(a, b));
 const cellEvs = (l) => (sorted(l) ? dayEvs(l).sort((a, b) => (b.imp ? 1 : 0) - (a.imp ? 1 : 0)) : l.sort(evSort));
-const eventsOf = (d) => dayEvs(all('event').filter((e) => e.date === d));
+const eventsOf = (d) => dayEvs(all('event').filter((e) => covers(e, d)));
 
 function vMonth() {
   const start = monday(mon + '-01'), days = dt(addM(mon, 1)), last = new Date(days - 1).getDate();
   const weeks = Math.ceil((((dt(mon).getDay() + 6) % 7) + last) / 7);
   const ev = {}, td = {};
-  all('event').forEach((e) => (ev[e.date] ||= []).push(e));
+  const end = addD(start, weeks * 7 - 1);
+  all('event').forEach((e) => {
+    if (!long(e)) return (ev[e.date] ||= []).push(e);
+    for (let d = e.date > start ? e.date : start; d <= e.de && d <= end; d = addD(d, 1)) (ev[d] ||= []).push(e);
+  });
   all('todo').forEach((t) => { const o = (td[t.date] ||= [0, 0]); o[1]++; if (t.ok) o[0]++; });
   let cells = '';
   for (let i = 0; i < weeks * 7; i++) {
     const d = addD(start, i), list = cellEvs(ev[d] || []), imp = list.some((e) => e.imp), t = td[d];
     cells += `<button class="cell ${d.slice(0, 7) !== mon ? 'out' : ''} ${d === today() ? 'today' : ''} ${imp ? 'imp' : ''}" data-act="pick" data-d="${d}" aria-label="${nice(d)}, ${list.length} ghi chú">
       <span class="num"><b>${dt(d).getDate()}</b>${t ? `<small title="Việc đã xong">${t[0]}/${t[1]}</small>` : ''}</span>
-      ${list.slice(0, 3).map((e) => `<span class="ev ${evCls(e)}" data-ev="${esc(e.id)}">${e.imp ? '★ ' : ''}${esc(e.x)}</span>`).join('')}${list.length > 3 ? `<span class="more">+${list.length - 3}</span>` : ''}</button>`;
+      ${list.slice(0, 3).map((e) => `<span class="ev ${evCls(e)}${long(e) ? (d > e.date ? ' fromprev' : '') + (d < e.de ? ' tonext' : '') : ''}" data-ev="${esc(e.id)}">${e.imp ? '★ ' : ''}${esc(e.x)}</span>`).join('')}${list.length > 3 ? `<span class="more">+${list.length - 3}</span>` : ''}</button>`;
   }
   return `<div class="cols month">
     <section class="panel calpanel"><div class="cal">${[1, 2, 3, 4, 5, 6, 0].map((i) => `<div class="dow">${D2[i]}</div>`).join('')}${cells}</div>
@@ -162,11 +180,11 @@ function habits(last) {
 }
 
 /* ===== Lịch ngày ===== */
-const eventForm = () => `<form class="form" data-form="event" style="margin-top:12px"><input type="text" name="x" placeholder="Thêm lịch hoặc ghi chú" aria-label="Nội dung" required>
-  <div class="row times">${times()}</div><div class="row">${catSel().replace('<select', '<select style="width:auto"')}<input type="hidden" name="col">${dot({ cat: cfg.cat || 'work' })}<label class="check"><input type="checkbox" name="imp"> Quan trọng</label><button class="btn" style="margin-left:auto">Thêm</button></div></form>`;
+const eventForm = (d) => `<form class="form" data-form="event" style="margin-top:12px"><input type="text" name="x" placeholder="Thêm lịch hoặc ghi chú" aria-label="Nội dung" required>
+  <div class="row times">${dates(d)}</div><div class="row times">${times()}</div><div class="row">${catSel().replace('<select', '<select style="width:auto"')}<input type="hidden" name="col">${dot({ cat: cfg.cat || 'work' })}<label class="check"><input type="checkbox" name="imp"> Quan trọng</label><button class="btn" style="margin-left:auto">Thêm</button></div></form>`;
 const eventList = (d) => {
   const l = eventsOf(d);
-  return l.length ? `<ul class="list evs" data-sort>${l.map((e) => `<li>${grip(e)}<div class="what">${inline(e, 'Nội dung lịch')}<button type="button" class="time ${e.h ? '' : 'none'}" data-act="time" data-id="${e.id}" aria-expanded="false" aria-label="${e.h ? 'Sửa giờ ' + esc(span(e)) : 'Đặt giờ'}: ${esc(e.x)}">${e.h ? esc(span(e)) : '+ giờ'}</button></div><button class="x" data-act="imp" data-id="${e.id}" aria-pressed="${!!e.imp}" aria-label="Đánh dấu ngày quan trọng" style="${e.imp ? 'color:#8a7200' : ''}">${e.imp ? '★' : '☆'}</button>${dot(e, e.id)}${tag(e.cat)}${xBtn(e.id, e.x)}</li>`).join('')}</ul>` : '<p class="empty">Chưa có lịch.</p>';
+  return l.length ? `<ul class="list evs" data-sort>${l.map((e) => `<li>${grip(e)}<div class="what">${inline(e, 'Nội dung lịch')}<button type="button" class="time ${span(e) ? '' : 'none'}" data-act="time" data-id="${e.id}" aria-expanded="false" aria-label="${span(e) ? 'Sửa ngày giờ ' + esc(span(e)) : 'Đặt ngày giờ'}: ${esc(e.x)}">${esc(span(e)) || '+ ngày, giờ'}</button></div><button class="x" data-act="imp" data-id="${e.id}" aria-pressed="${!!e.imp}" aria-label="Đánh dấu ngày quan trọng" style="${e.imp ? 'color:#8a7200' : ''}">${e.imp ? '★' : '☆'}</button>${dot(e, e.id)}${tag(e.cat)}${xBtn(e.id, e.x)}</li>`).join('')}</ul>` : '<p class="empty">Chưa có lịch.</p>';
 };
 
 function vDay() {
@@ -177,7 +195,7 @@ function vDay() {
   const li = (t, lab) => `<li class="${t.ok ? 'done' : ''}">${grip(t)}<input type="checkbox" data-act="ok" data-id="${t.id}" ${t.ok ? 'checked' : ''} aria-label="${lab}: ${esc(t.x)}">${inline(t, 'Nội dung')}${t.cat ? tag(t.cat) : ''}${xBtn(t.id, t.x)}</li>`;
   return `<div class="panel week">${Array.from({ length: 7 }, (_, i) => addD(mo, i)).map((d) => `<button data-act="go" data-d="${d}" class="${d === today() ? 'now' : ''}" ${d === day ? 'aria-current="date"' : ''}><small>${D2[dt(d).getDay()]}</small><b>${dt(d).getDate()}</b></button>`).join('')}</div>
   <div class="cols day">
-    <div class="stack"><section class="panel plan"><div class="head"><h2>Lịch trong ngày</h2></div>${eventList(day)}${eventForm()}</section>
+    <div class="stack"><section class="panel plan"><div class="head"><h2>Lịch trong ngày</h2></div>${eventList(day)}${eventForm(day)}</section>
       ${hs.length ? `<section class="panel"><div class="head"><h2>Thói quen</h2><span class="muted">${hs.filter((h) => checked(h.id, day)).length}/${hs.length}</span></div><ul class="list">${hs.map((h) => `<li><label class="check"><input type="checkbox" data-act="habit" data-id="${h.id}" data-d="${day}" ${checked(h.id, day) ? 'checked' : ''}> ${esc(h.x)}</label></li>`).join('')}</ul></section>` : ''}</div>
     <section class="panel todo"><div class="head"><h2>To-do list</h2>${T.length ? `<span class="muted">${T.filter((t) => t.ok).length}/${T.length} xong</span>` : ''}</div>
       ${late.length ? `<button class="link" data-act="carry">Chuyển ${late.length} việc chưa xong từ mấy hôm trước</button>` : ''}
@@ -264,7 +282,7 @@ function close() { $('#dlg').close(); }
 $('#dlg').addEventListener('close', () => { dialog = null; });
 $('#dlg').addEventListener('click', (e) => { if (e.target === $('#dlg')) close(); });
 
-const pickDlg = (d) => () => `<div class="head"><h2>${nice(d)}</h2><button class="x" data-act="close" aria-label="Đóng">×</button></div>${eventList(d)}${eventForm()}<div style="margin-top:14px"><button class="link" data-act="go" data-d="${d}">Mở trang ngày này</button></div>`;
+const pickDlg = (d) => () => `<div class="head"><h2>${nice(d)}</h2><button class="x" data-act="close" aria-label="Đóng">×</button></div>${eventList(d)}${eventForm(d)}<div style="margin-top:14px"><button class="link" data-act="go" data-d="${d}">Mở trang ngày này</button></div>`;
 const txDlg = (t) => () => `<div class="head"><h2>${t ? 'Sửa khoản' : 'Ghi thu chi'}</h2><button class="x" data-act="close" aria-label="Đóng">×</button></div>${txForm(t)}`;
 let picked = null;
 
@@ -293,7 +311,7 @@ const ACT = {
     if (id) { if (!get(id)) return render(); put({ id, col: c }); } else d.form.elements.col.value = c;
     const k = evCls(id ? get(id) : { col: c, cat: d.form.elements.cat.value });
     $('i', d).className = k;
-    if (id) document.querySelectorAll('.ev').forEach((x) => { if (x.dataset.ev === id) x.className = 'ev ' + k; });
+    if (id) document.querySelectorAll('.ev').forEach((x) => { if (x.dataset.ev === id) x.className = ['ev', k, ...['fromprev', 'tonext'].filter((c) => x.classList.contains(c))].join(' '); });
     p.remove(); d.setAttribute('aria-expanded', 'false'); d.focus();
   },
   // Sửa giờ của lịch đã thêm
@@ -301,7 +319,7 @@ const ACT = {
     const was = b.getAttribute('aria-expanded') === 'true', e = get(b.dataset.id);
     closeRows(); if (was || !e) return;
     const li = document.createElement('li');
-    li.className = 'pal'; li.innerHTML = `<form class="row times" data-form="time" data-id="${esc(e.id)}">${times(e.h, e.he)}<button class="btn">Lưu giờ</button></form>`;
+    li.className = 'pal'; li.innerHTML = `<form class="row times" data-form="time" data-id="${esc(e.id)}">${dates(e.date, e.de)}${times(e.h, e.he)}<button class="btn">Lưu</button></form>`;
     b.closest('li').after(li); b.setAttribute('aria-expanded', 'true'); li.querySelector('input').focus();
   },
   ok: (b) => { put({ id: b.dataset.id, ok: b.checked ? 1 : 0 }); render(); },
@@ -355,12 +373,14 @@ document.addEventListener('submit', (e) => {
   }
   if (kind === 'time') {
     if (badTime(v, f)) return;
-    if (get(f.dataset.id)) put({ id: f.dataset.id, h: v.h, he: v.he === v.h ? '' : v.he });
+    const old = get(f.dataset.id), w = when(v);
+    if (old) put({ id: old.id, ...w, ...(w.date !== old.date ? { o: null } : {}) });
     return render();
   }
   if (!x || (kind === 'event' && badTime(v, f))) return;
   const inDlg = !!f.closest('dialog'), d = inDlg ? picked : day;
-  if (kind === 'event') put({ ...base, t: 'event', x, date: d, h: v.h || '', he: v.he === v.h ? '' : v.he, cat: v.cat, col: v.col || '', imp: v.imp ? 1 : 0 });
+  if (kind === 'event') put({ ...base, t: 'event', x, ...when(v), cat: v.cat, col: v.col || '', imp: v.imp ? 1 : 0 });
+  if (kind === 'event' && !covers(when(v), d)) toast(`Đã thêm vào ${nice(v.date)}.`);
   if (kind === 'todo') put({ ...base, t: 'todo', x, date: day, cat: v.cat, ok: 0 });
   if (kind === 'not') put({ ...base, t: 'not', x, date: day, ok: 0 });
   if (kind === 'goal') put({ ...base, t: 'goal', x, m: mon, n: Math.max(1, parseInt(v.n, 10) || 1), v: 0 });
